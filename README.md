@@ -1,52 +1,52 @@
-# MiniMax Vision + Hermes Agent 接入指南
+# MiniMax Vision + Hermes Agent Integration Guide
 
-> 文档来源：基于 Hermes Agent 源码分析（v0.10.0）
-> 参考：https://hermes.xaapi.ai/、https://hermes-agent.nousresearch.com/docs/
-
----
-
-## 背景
-
-MiniMax 的 vision 模型（VLM）使用的 API 端点与标准 OpenAI Chat Completions 不兼容：
-
-| 端点 | 协议 | 图片支持 |
-|------|------|---------|
-| `https://api.minimaxi.com/anthropic/v1/messages` | Anthropic Messages 格式 | ❌ 图片 block 被忽略 |
-| `https://api.minimaxi.com/v1/coding_plan/vlm` | MiniMax 专用格式（`prompt` + `image_url`） | ✅ 支持 |
-
-Hermes 内置的 `minimax-cn` provider 指向的是 `/anthropic` 端点，无法直接处理图片。因此需要一个协议转换层。
+> Source: Based on Hermes Agent source code analysis (v0.10.0)
+> References: https://hermes.xaapi.ai/、https://hermes-agent.nousresearch.com/docs/
 
 ---
 
-## 完整操作步骤
+## Background
 
-### 第一步：准备 MiniMax API Key
+MiniMax's Vision Language Model (VLM) uses an API endpoint that is incompatible with the standard OpenAI Chat Completions format:
+
+| Endpoint | Protocol | Image Support |
+|----------|----------|---------------|
+| `https://api.minimaxi.com/anthropic/v1/messages` | Anthropic Messages format | ❌ Image blocks are ignored |
+| `https://api.minimaxi.com/v1/coding_plan/vlm` | MiniMax proprietary format (`prompt` + `image_url`) | ✅ Supported |
+
+Hermes's built-in `minimax-cn` provider points to the `/anthropic` endpoint, which cannot process images directly. A protocol translation layer is required.
+
+---
+
+## Complete Setup Steps
+
+### Step 1: Prepare MiniMax API Key
 
 ```bash
 mkdir -p ~/.mmx
 cat > ~/.mmx/config.json << 'EOF'
 {
-  "api_key": "你的MiniMax API Key",
+  "api_key": "YOUR_MINIMAX_API_KEY",
   "group_id": ""
 }
 EOF
 chmod 600 ~/.mmx/config.json
 ```
 
-**注意**：`MINIMAX_CN_API_KEY` 环境变量不能用于 `/v1/coding_plan/vlm` 端点，必须通过 `config.json` 读取。
+**Note**: The `MINIMAX_CN_API_KEY` environment variable cannot be used with the `/v1/coding_plan/vlm` endpoint. The API key must be read from `config.json`.
 
 ---
 
-### 第二步：部署 Vision Wrapper 服务
+### Step 2: Deploy Vision Wrapper Service
 
-创建 `/home/appuser/mmx-vision-server.py`：
+Create `/home/appuser/mmx-vision-server.py`:
 
 ```python
 #!/usr/bin/env python3
 """
 MiniMax Vision API wrapper server.
-接收 Hermes auxiliary vision 的 OpenAI 格式请求，
-转发到 MiniMax /v1/coding_plan/vlm 端点。
+Receives OpenAI-format requests from Hermes auxiliary vision,
+forwards them to MiniMax /v1/coding_plan/vlm endpoint.
 """
 
 import json, os, base64, requests
@@ -102,7 +102,7 @@ def chat_completions():
     if not image_url:
         return jsonify({"error": "No image_url provided"}), 400
 
-    # 远程URL下载为base64
+    # Download remote URL as base64
     if image_url.startswith("http"):
         image_url = download_image_as_base64(image_url)
 
@@ -143,26 +143,26 @@ if __name__ == "__main__":
     app.run(host="127.0.0.1", port=8080, debug=False)
 ```
 
-后台运行服务：
+Run the service in the background:
 
 ```bash
-# 安装依赖（如果还没装）
+# Install dependencies (if not already installed)
 pip install flask requests -t ~/.local/lib/python3.11/site-packages 2>/dev/null || \
 pip install flask requests
 
-# 启动服务
+# Start the service
 nohup python3 /home/appuser/mmx-vision-server.py > /tmp/mmx-vision.log 2>&1 &
 
-# 验证
+# Verify
 curl http://127.0.0.1:8080/health
-# 应返回：{"status": "ok"}
+# Expected: {"status": "ok"}
 ```
 
 ---
 
-### 第三步：配置 Hermes config.yaml
+### Step 3: Configure Hermes config.yaml
 
-编辑 `~/.hermes/config.yaml`：
+Edit `~/.hermes/config.yaml`:
 
 ```yaml
 model:
@@ -170,7 +170,7 @@ model:
   provider: minimax-cn
   base_url: https://api.minimaxi.com/anthropic
 
-# MiniMax Vision Wrapper — custom provider 定义
+# MiniMax Vision Wrapper — custom provider definition
 custom_providers:
   - name: mmx-vision
     base_url: http://127.0.0.1:8080/v1
@@ -180,15 +180,15 @@ custom_providers:
         supports_vision: true
         context_length: 128000
 
-# auxiliary 路由配置
+# auxiliary routing configuration
 auxiliary:
   vision:
-    provider: mmx-vision   # 使用自定义 vision provider
-    model: mmx-vqa         # 模型名（与 custom_providers 中定义一致）
+    provider: mmx-vision   # Use custom vision provider
+    model: mmx-vqa          # Model name (must match custom_providers definition)
     timeout: 120
     download_timeout: 30
 
-# 其他 auxiliary 保持 auto
+# Other auxiliaries remain auto
   web_extract:    { provider: auto }
   compression:    { provider: auto }
   session_search: { provider: auto }
@@ -196,32 +196,32 @@ auxiliary:
 
 ---
 
-### 第四步：确认 image_input_mode
+### Step 4: Confirm image_input_mode
 
-如果配置了 `image_input_mode: text`，图片会走 `vision_analyze` tool（先转文字描述再处理）。如果希望图片直接发给 vision 模型，把这行删掉或设为空。
+If `image_input_mode: text` is configured, images go through the `vision_analyze` tool (converted to text description first). To send images directly to the vision model, remove this line or set it to empty.
 
 ```yaml
 agent:
-  image_input_mode: text   # 可选：text（走tool）/ 删除或留空（直接原生）
+  image_input_mode: text   # Optional: text (via tool) / remove or empty (native)
 ```
 
 ---
 
-### 第五步：重启 Hermes
+### Step 5: Restart Hermes
 
 ```bash
-# 如果 Hermes 是 gateway 模式运行，重启
-hermes restart   # 或对应的重启命令
+# If Hermes runs in gateway mode, restart it
+hermes restart   # or the corresponding restart command
 
-# 如果是 CLI 模式，重启 hermes 进程即可
+# If running in CLI mode, just restart the hermes process
 ```
 
 ---
 
-### 第六步：测试
+### Step 6: Test
 
 ```bash
-# 本地测试 wrapper
+# Test wrapper locally
 curl -X POST http://127.0.0.1:8080/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
@@ -230,27 +230,27 @@ curl -X POST http://127.0.0.1:8080/v1/chat/completions \
       "role": "user",
       "content": [
         {"type": "image_url", "image_url": {"url": "https://httpbin.org/image/jpeg"}},
-        {"type": "text", "text": "描述这张图片"}
+        {"type": "text", "text": "Describe this image"}
       ]
     }]
   }'
 ```
 
-在 Hermes 里发一张图片，看能否正确识别。
+Send an image in Hermes and verify it gets recognized correctly.
 
 ---
 
-## 架构图
+## Architecture
 
 ```
-用户发图片
+User sends image
     │
     ▼
 Hermes Agent
     │
     ▼
 vision_analyze tool
-（当 image_input_mode: text 时）
+(when image_input_mode: text)
     │
     ▼
 auxiliary.vision.provider: mmx-vision
@@ -258,14 +258,14 @@ auxiliary.vision.base_url: http://127.0.0.1:8080/v1
     │
     ▼
 ┌─────────────────────────────────┐
-│  mmx-vision-server.py（Flask）  │
+│  mmx-vision-server.py (Flask)  │
 │                                 │
-│  接收 OpenAI /v1/chat/completions│
-│  提取 messages[].content[]      │
-│    • image_url → base64         │
+│  Receives OpenAI /v1/chat/completions│
+│  Extracts messages[].content[]  │
+│    • image_url → base64        │
 │    • text → prompt              │
 │                                 │
-│  转发请求到 MiniMax VLM 端点    │
+│  Forwards to MiniMax VLM        │
 │  POST /v1/coding_plan/vlm       │
 │  Body: {model, prompt, image_url}│
 └─────────────────────────────────┘
@@ -275,42 +275,42 @@ MiniMax API
 https://api.minimaxi.com/v1/coding_plan/vlm
     │
     ▼
-返回图片描述 → Hermes → 用户
+Returns image description → Hermes → User
 ```
 
 ---
 
-## 为什么不能直接用内置 minimax-cn provider
+## Why the Built-in minimax-cn Provider Doesn't Work
 
-来源：Hermes Agent 源码 `agent/auxiliary_client.py`
+Source: Hermes Agent source code `agent/auxiliary_client.py`
 
 ```python
 _ANTHROPIC_COMPAT_PROVIDERS = frozenset({"minimax", "minimax-cn"})
 ```
 
-内置 provider 指向 `https://api.minimaxi.com/anthropic`，这个端点：
-- 接受 Anthropic Messages 格式 ✅
-- 但 `image` block 被忽略（input_tokens 只有 47，证明图片没传进去）
+The built-in provider points to `https://api.minimaxi.com/anthropic`, which:
+- Accepts Anthropic Messages format ✅
+- But `image` blocks are ignored (input_tokens only 47, proving the image was not sent)
 
-MiniMax 的 vision 只能用 `/v1/coding_plan/vlm` 端点，这是两个完全不同的 API。
+MiniMax's vision can only be used via the `/v1/coding_plan/vlm` endpoint — these are two completely different APIs.
 
 ---
 
-## 相关源码文件
+## Related Source Files
 
-| 文件 | 作用 |
-|------|------|
-| `agent/auxiliary_client.py` | auxiliary 路由逻辑，`_ANTHROPIC_COMPAT_PROVIDERS`，`resolve_vision_provider_client` |
+| File | Purpose |
+|------|---------|
+| `agent/auxiliary_client.py` | Auxiliary routing logic, `_ANTHROPIC_COMPAT_PROVIDERS`, `resolve_vision_provider_client` |
 | `agent/auxiliary_client.py:2510` | `_API_KEY_PROVIDER_AUX_MODELS["minimax-cn"] = "MiniMax-M2.7"` |
-| `tools/vision_tools.py` | `vision_analyze` tool 实现，图片下载→base64→messages |
-| `hermes_cli/models.py:673` | `CANONICAL_PROVIDERS` 列表，`minimax-cn` 在此注册 |
-| `cli-config.yaml.example` | 完整配置示例 |
+| `tools/vision_tools.py` | `vision_analyze` tool implementation, image download → base64 → messages |
+| `hermes_cli/models.py:673` | `CANONICAL_PROVIDERS` list, `minimax-cn` registered here |
+| `cli-config.yaml.example` | Complete configuration example |
 
 ---
 
-## 注意事项
+## Notes
 
-1. **API Key 读取位置**：wrapper 从 `~/.mmx/config.json` 读取，不走 `MINIMAX_CN_API_KEY` 环境变量
-2. **Wrapper 必须独立运行**：Hermes 通过 HTTP 调用 wrapper，所以 wrapper 必须在 Hermes 启动前先跑起来
-3. **端口绑定**：wrapper 绑定在 `127.0.0.1:8080`，不会暴露到外网
-4. **API Key 安全**：`~/.mmx/config.json` 设为 `chmod 600`，不写入 config.yaml
+1. **API Key Location**: The wrapper reads from `~/.mmx/config.json`, not from the `MINIMAX_CN_API_KEY` environment variable
+2. **Wrapper Must Run Independently**: Hermes calls the wrapper via HTTP, so the wrapper must be running before Hermes starts
+3. **Port Binding**: The wrapper binds to `127.0.0.1:8080` and is not exposed externally
+4. **API Key Security**: `~/.mmx/config.json` should have `chmod 600` permissions and should not be written into config.yaml
